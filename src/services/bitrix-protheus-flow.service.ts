@@ -537,17 +537,52 @@ export class BitrixProtheusFlowService {
       primaryTes: itemsWithFiscal[0]?.outflowType,
     });
 
-    const tableResolution = input.priceTable
-      ? {
-          tableId: String(input.priceTable).trim(),
-          coveredAll: true,
-          matchingTables: [String(input.priceTable).trim()],
-          pricesByProduct: await protheusService.getProductPricesInTable(
-            productCodes,
-            String(input.priceTable).trim()
-          ),
-        }
-      : await protheusService.resolvePriceTableForProducts(productCodes, preferredTables);
+    const opNorm = String(effectiveOperationType || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toUpperCase();
+    const isLocacaoOperation =
+      opNorm.includes('LOCACAO') || opNorm === '3456' || opNorm === '3458';
+    const exemptTableInfo =
+      isExempt && !isLocacaoOperation ? fiscalService.getExemptTableInfo(uf) : null;
+
+    let tableResolution: {
+      tableId: string;
+      coveredAll: boolean;
+      matchingTables: string[];
+      pricesByProduct: Record<string, number>;
+    };
+
+    if (input.priceTable) {
+      const explicitTable = String(input.priceTable).trim();
+      tableResolution = {
+        tableId: explicitTable,
+        coveredAll: true,
+        matchingTables: [explicitTable],
+        pricesByProduct: await protheusService.getProductPricesInTable(productCodes, explicitTable),
+      };
+    } else if (exemptTableInfo) {
+      const uniqueCodes = [...new Set(productCodes.map((c) => String(c || '').trim()).filter(Boolean))];
+      const pricesByProduct = await protheusService.getProductPricesInTable(
+        uniqueCodes,
+        exemptTableInfo.tableId
+      );
+      const coveredAll = uniqueCodes.every((c) => Number(pricesByProduct[c] ?? 0) > 0);
+      console.log(
+        `[Stage2Proposal] Cliente Isento / Não Contribuinte (${uf}) ➔ Tabela obrigatória DA0="${exemptTableInfo.tableId}" (Alíquota ${exemptTableInfo.icmsRate}%)`
+      );
+      tableResolution = {
+        tableId: exemptTableInfo.tableId,
+        coveredAll,
+        matchingTables: [exemptTableInfo.tableId],
+        pricesByProduct,
+      };
+    } else {
+      tableResolution = await protheusService.resolvePriceTableForProducts(
+        productCodes,
+        preferredTables
+      );
+    }
 
     const salesmanResolution = salesmanService.resolve({
       payloadInput: input.salesmanCode,
@@ -590,6 +625,8 @@ export class BitrixProtheusFlowService {
           uf,
           isExempt,
           taxRegime: isExempt ? 'ISENTO / NÃO CONTRIBUINTE' : 'CONTRIBUINTE ICMS',
+          exemptTableApplied: exemptTableInfo ? exemptTableInfo.tableId : null,
+          exemptDestinationIcmsRate: exemptTableInfo ? exemptTableInfo.icmsRate : null,
           paymentCondition: paymentResolution,
           priceTableSelected: tableResolution.tableId,
           priceTableCoveredAll: tableResolution.coveredAll,
@@ -878,6 +915,8 @@ export class BitrixProtheusFlowService {
         fiscalSource,
         fromCache: fiscalFromCache,
         taxRegime: isExempt ? 'ISENTO / NÃO CONTRIBUINTE' : 'CONTRIBUINTE ICMS',
+        exemptTableApplied: exemptTableInfo ? exemptTableInfo.tableId : null,
+        exemptDestinationIcmsRate: exemptTableInfo ? exemptTableInfo.icmsRate : null,
         paymentCondition: paymentResolution,
         priceTable: tableResolution.tableId,
         priceTableCoveredAll: tableResolution.coveredAll,

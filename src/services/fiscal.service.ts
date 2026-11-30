@@ -8,7 +8,8 @@ export type SpecialOperationType =
   | 'REMESSA_LOCACAO'
   | 'ORCAMENTO_LOCACAO'
   | 'DEMONSTRACAO_VENDA'
-  | 'DEMONSTRACAO_LOCACAO';
+  | 'DEMONSTRACAO_LOCACAO'
+  | 'TROCA_SUBSTITUICAO';
 
 export interface TesResolutionInput {
   branchId: string;
@@ -82,12 +83,50 @@ export const NON_PROTOCOL_STATES = new Set<string>([
 /** Alíquotas interestaduais de referência (7% vs 12% vs 18% SP) */
 export const INTERSTATE_ICMS_12_STATES = new Set<string>(['MG', 'PR', 'RJ', 'RS', 'SC']);
 
-/** Alíquotas internas de ICMS por UF (MV_ESTICM do Protheus) */
+export interface ExemptTableEntry {
+  icmsRate: number;
+  tableId: string;
+}
+
+/**
+ * TABELA ISENTOS oficial (DA0 + Alíquota Interna de ICMS por UF para clientes Isentos / Não Contribuintes).
+ * SP não integra esta tabela por seguir a regra interna estadual.
+ */
+export const EXEMPT_TABLE_BY_UF: Record<string, ExemptTableEntry> = {
+  AC: { icmsRate: 19, tableId: '025' },
+  AL: { icmsRate: 19, tableId: '025' },
+  AP: { icmsRate: 18, tableId: '024' },
+  AM: { icmsRate: 20, tableId: '027' },
+  BA: { icmsRate: 20.5, tableId: '028' },
+  CE: { icmsRate: 20, tableId: '027' },
+  DF: { icmsRate: 20, tableId: '027' },
+  ES: { icmsRate: 17, tableId: '023' },
+  GO: { icmsRate: 19, tableId: '025' },
+  MA: { icmsRate: 23, tableId: '030' },
+  MT: { icmsRate: 17, tableId: '023' },
+  MS: { icmsRate: 17, tableId: '023' },
+  MG: { icmsRate: 18, tableId: '024' },
+  PA: { icmsRate: 19, tableId: '025' },
+  PB: { icmsRate: 20, tableId: '027' },
+  PR: { icmsRate: 19.5, tableId: '026' },
+  PE: { icmsRate: 20.5, tableId: '028' },
+  PI: { icmsRate: 22.5, tableId: '029' },
+  RJ: { icmsRate: 20, tableId: '027' },
+  RN: { icmsRate: 20, tableId: '027' },
+  RS: { icmsRate: 17, tableId: '023' },
+  RO: { icmsRate: 19.5, tableId: '026' },
+  RR: { icmsRate: 20, tableId: '027' },
+  SC: { icmsRate: 17, tableId: '023' },
+  SE: { icmsRate: 19, tableId: '025' },
+  TO: { icmsRate: 20, tableId: '027' },
+};
+
+/** Alíquotas internas de ICMS por UF (MV_ESTICM / TABELA ISENTOS) */
 export const UF_INTERNAL_ICMS_RATE: Record<string, number> = {
   AC: 19,
-  AL: 20,
-  AM: 20,
+  AL: 19,
   AP: 18,
+  AM: 20,
   BA: 20.5,
   CE: 20,
   DF: 20,
@@ -100,12 +139,12 @@ export const UF_INTERNAL_ICMS_RATE: Record<string, number> = {
   PA: 19,
   PB: 20,
   PE: 20.5,
-  PI: 21,
+  PI: 22.5,
   PR: 19.5,
-  RJ: 22,
+  RJ: 20,
   RN: 20,
   RO: 19.5,
-  RR: 17,
+  RR: 20,
   RS: 17,
   SC: 17,
   SE: 19,
@@ -387,6 +426,13 @@ function resolveSpecialOperationTes(
       rule: 'Operação Específica: Demonstração Estoque Venda',
     };
   }
+  if (norm.includes('TROCA') || norm.includes('SUBSTITUICAO')) {
+    return {
+      tes: '652',
+      cfop: '5.949/6.949',
+      rule: 'Operação Específica: NF de Troca/Substituição (TES 652)',
+    };
+  }
 
   return null;
 }
@@ -639,7 +685,7 @@ export class FiscalService {
     const calculatesIcm =
       input.f4Icm !== undefined
         ? input.f4Icm.toUpperCase() === 'S'
-        : !['502', '512', '513', '525', '558', '617', '622'].includes(input.tes);
+        : !['502', '512', '513', '525', '558', '617', '622', '652'].includes(input.tes);
 
     let icmsRate = 0;
     if (calculatesIcm) {
@@ -668,7 +714,10 @@ export class FiscalService {
     let stTotalValue = 0;
 
     if (isStTes && input.unitPrice > 0) {
-      const aliqInterna = UF_INTERNAL_ICMS_RATE[uf] || 18;
+      const aliqInterna =
+        input.isExempt && EXEMPT_TABLE_BY_UF[uf]
+          ? EXEMPT_TABLE_BY_UF[uf].icmsRate
+          : UF_INTERNAL_ICMS_RATE[uf] || 18;
       if (input.tes === '540') {
         // Conforme SD2 do Protheus para TES 540: Base ST = Valor Total e ST = Base * (AliqSol - AliqIcm)
         const diffRate = Math.max(0, aliqInterna - icmsRate);
@@ -694,6 +743,14 @@ export class FiscalService {
   }
 
   /**
+   * Retorna a entrada oficial da TABELA ISENTOS (DA0 + Alíquota Interna) para UFs fora de SP.
+   */
+  public getExemptTableInfo(uf: string): ExemptTableEntry | null {
+    const cleanUf = String(uf || '').trim().toUpperCase();
+    return EXEMPT_TABLE_BY_UF[cleanUf] ?? null;
+  }
+
+  /**
    * Lista de prioridade de Tabelas de Preço (DA0) conforme Filial, UF, Isenção e Operação.
    */
   public getPreferredPriceTables(params: {
@@ -711,6 +768,14 @@ export class FiscalService {
       return ['022', '003', '004', '005'];
     }
 
+    // Clientes Isentos / Não Contribuintes fora de SP seguem obrigatoriamente a TABELA ISENTOS (DA0 023..030)
+    if (params.isExempt) {
+      const exemptEntry = this.getExemptTableInfo(uf);
+      if (exemptEntry) {
+        return [exemptEntry.tableId];
+      }
+    }
+
     if (branchId === '0202') {
       if (params.primaryTes === '513' || (!params.isExempt && uf === 'SP')) {
         return ['001', '002', '003'];
@@ -721,9 +786,6 @@ export class FiscalService {
     // Filial 0101 (DHARMACOM)
     if (uf === 'SP') {
       return ['003', '004', '005'];
-    }
-    if (params.isExempt) {
-      return ['024', '023', '025', '026', '027', '028', '029', '030', '003'];
     }
     if (INTERSTATE_ICMS_12_STATES.has(uf)) {
       return ['005', '003', '004'];
