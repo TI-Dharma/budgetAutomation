@@ -1035,8 +1035,65 @@ export class ProtheusService {
         body?.proposalRevision ?? body?.ProposalReview ?? body?.ADY_PREVIS ?? '01'
       ).trim();
 
-      // Lê os itens gravados na tabela ADZ para obter os preços unitários exatos calculados pelo TOTVS
+      // VALIDAÇÃO 1 (Cabeçalho ADY): Confirma na tabela ADY se a proposta foi realmente gravada para esta Oportunidade e Cliente
+      const adyCheckEndpoint = `/api/framework/v1/genericQuery?tables=ADY&fields=ADY_FILIAL,ADY_PROPOS,ADY_OPORTU,ADY_CODIGO,ADY_LOJA&where=${encodeURIComponent(
+        `ADY_FILIAL = '${branchId}' AND ADY_PROPOS = '${proposalId.replace(/'/g, "''")}'`
+      )}&pageSize=5`;
+      const adyCheckRes = await this.api.get(adyCheckEndpoint);
+      const adyRows: any[] = Array.isArray(adyCheckRes.data?.items) ? adyCheckRes.data.items : [];
+      const matchingAdy = adyRows.find((r) => {
+        const rowOpp = String(r.ady_oportu ?? r.ADY_OPORTU ?? '').trim();
+        const rowCust = String(r.ady_codigo ?? r.ADY_CODIGO ?? '').trim();
+        return (
+          rowOpp === opportunityId &&
+          (!data.customerCode || rowCust === String(data.customerCode).trim())
+        );
+      });
+
+      if (!matchingAdy) {
+        const existingOpp = adyRows[0]
+          ? String(adyRows[0].ady_oportu ?? adyRows[0].ADY_OPORTU ?? '').trim()
+          : null;
+        throw new Error(
+          existingOpp
+            ? `PROPOSTA_NAO_CRIADA: A Proposta "${proposalId}" retornada pelo sequenciador SXE do Protheus já pertencia a outra Oportunidade (${existingOpp}) e NÃO foi gravada na Oportunidade ${opportunityId} (sofreu rollback). Recompile o WSCROPP.prw atualizado ou ajuste o SXE/SXF da ADY no Protheus.`
+            : `PROPOSTA_NAO_CRIADA: A Proposta "${proposalId}" não foi encontrada na tabela ADY para a Oportunidade ${opportunityId} (a gravação sofreu rollback no Protheus).`
+        );
+      }
+
+      // VALIDAÇÃO 2 (Itens ADZ): Lê os itens gravados fisicamente na tabela ADZ do Protheus (com 1 retry curto caso o banco ainda esteja comitando)
       let savedAdzItems = await this.getProposalItemsFromAdz(branchId, proposalId);
+      if (savedAdzItems.length === 0) {
+        await new Promise((r) => setTimeout(r, 600));
+        savedAdzItems = await this.getProposalItemsFromAdz(branchId, proposalId);
+      }
+
+      if (savedAdzItems.length === 0) {
+        throw new Error(
+          `PROPOSTA_NAO_CRIADA: A Proposta "${proposalId}" (Oportunidade ${opportunityId}) não possui itens gravados na tabela ADZ do Protheus.`
+        );
+      }
+
+      // Confirma que todos os produtos enviados realmente constam na ADZ dessa proposta com preço > 0 (impede leitura de valores aleatórios/antigos)
+      for (const sent of sentItems) {
+        const sentItemNum = sent.item.padStart(2, '0');
+        const sentCodeUpper = sent.productCode.toUpperCase();
+        const matchedInAdz = savedAdzItems.find(
+          (a) =>
+            a.productCode.toUpperCase() === sentCodeUpper &&
+            (a.item.padStart(2, '0') === sentItemNum || savedAdzItems.some((x) => x.productCode.toUpperCase() === sentCodeUpper))
+        );
+        if (!matchedInAdz) {
+          throw new Error(
+            `PROPOSTA_NAO_CRIADA: O produto "${sent.productCode}" não foi encontrado nos itens gravados (ADZ) da Proposta "${proposalId}" (Oportunidade ${opportunityId}). Itens encontrados na ADZ: ${savedAdzItems.map((x) => x.productCode).join(', ')}.`
+          );
+        }
+        if (!(matchedInAdz.unitPrice > 0)) {
+          throw new Error(
+            `PROPOSTA_NAO_CRIADA: O produto "${sent.productCode}" na Proposta "${proposalId}" ficou com preço zerado na tabela ADZ do Protheus.`
+          );
+        }
+      }
 
       // Mapeia itens retornados diretamente pelo WSCROPP.prw (que podem conter MaFisRet)
       const bodyItemsByItem = new Map<string, any>();
@@ -1048,29 +1105,6 @@ export class ProtheusService {
           bodyItemsByItem.set(itemKey, it);
           if (codeKey && !bodyItemsByCode.has(codeKey)) bodyItemsByCode.set(codeKey, it);
         }
-      }
-
-      // Fallback para os itens retornados diretamente pelo WSCROPP.prw caso a query demore
-      if (savedAdzItems.length === 0 && Array.isArray(body?.items)) {
-        savedAdzItems = body.items.map((it: any, idx: number) => ({
-          item: String(it.item ?? String(idx + 1).padStart(2, '0')).trim(),
-          productCode: String(it.productCode ?? '').trim(),
-          description: String(it.description ?? '').trim(),
-          unitOfMeasure: String(it.unitOfMeasure ?? 'UN').trim(),
-          quantity: Number(it.quantity ?? 1),
-          unitPrice: Number(it.unitPrice ?? 0),
-          priceTableValue: Number(it.priceTableValue ?? it.unitPrice ?? 0),
-          totalValue: Number(it.totalValue ?? 0),
-          outflowType: String(it.outflowType ?? '').trim(),
-          conditionPayment: String(it.conditionPayment ?? conditionPayment).trim(),
-          budgetId: String(it.budgetId ?? body?.budgetId ?? '').trim(),
-          ncm: String(it.ncm ?? '').trim(),
-          cst: String(it.cst ?? '').trim(),
-          icmsRate: Number(it.icmsRate ?? 0),
-          icmsValue: Number(it.icmsValue ?? 0),
-          stUnitValue: Number(it.stUnitValue ?? 0),
-          stTotalValue: Number(it.stTotalValue ?? 0),
-        }));
       }
 
       const budgetId =

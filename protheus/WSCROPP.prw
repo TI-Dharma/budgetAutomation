@@ -262,6 +262,27 @@ Static Function fCreateProp(oJson, oResponse)
 
     // 3. Preenche Cabecalho da Proposta Comercial (ADYMASTER)
     oAdy := oModel:GetModel("ADYMASTER")
+
+    // Garante que ADY_PROPOS nao colida com propostas ja existentes caso o SXE/SXF esteja defasado
+    cPropos := oAdy:GetValue("ADY_PROPOS")
+    DbSelectArea("ADY")
+    ADY->(DbSetOrder(1))
+    If !Empty(cPropos) .And. ADY->(DbSeek(cFil + cPropos))
+        ADY->(DbSeek(cFil + Replicate("Z", TamSX3("ADY_PROPOS")[1]), .T.))
+        ADY->(DbSkip(-1))
+        If ADY->ADY_FILIAL == cFil .And. !Empty(ADY->ADY_PROPOS)
+            cPropos := Soma1(AllTrim(ADY->ADY_PROPOS))
+        Else
+            cPropos := Soma1(AllTrim(cPropos))
+        EndIf
+        cPropos := PadR(cPropos, TamSX3("ADY_PROPOS")[1])
+        While ADY->(DbSeek(cFil + cPropos))
+            cPropos := PadR(Soma1(AllTrim(cPropos)), TamSX3("ADY_PROPOS")[1])
+        EndDo
+        If !oAdy:SetValue("ADY_PROPOS", cPropos)
+            oAdy:LoadValue("ADY_PROPOS", cPropos)
+        EndIf
+    EndIf
     If Empty(oAdy:GetValue("ADY_OPORTU")) .Or. oAdy:GetValue("ADY_OPORTU") != cOppNum
         If !oAdy:SetValue("ADY_OPORTU", cOppNum)
             oAdy:LoadValue("ADY_OPORTU", cOppNum)
@@ -394,7 +415,7 @@ Static Function fCreateProp(oJson, oResponse)
 
         DbSelectArea("ADY")
         ADY->(DbSetOrder(1))
-        If lMsErroAuto .Or. !ADY->(DbSeek(cFil + cPropos))
+        If lMsErroAuto .Or. !ADY->(DbSeek(cFil + cPropos)) .Or. AllTrim(ADY->ADY_OPORTU) != AllTrim(cOppNum)
             aLogErro := GetAutoGRLog()
             cErrMsg  := ""
             For nI := 1 To Len(aLogErro)

@@ -22,6 +22,18 @@ export function translateIntegrationError(error: any): TranslatedError {
 
   const status = Number(error?.response?.status) || Number(error?.httpStatus) || 500;
 
+  if (/PROPOSTA_NAO_CRIADA/i.test(rawMessage) || /sofreu rollback/i.test(rawMessage)) {
+    return {
+      errorCode: 'PROTHEUS_PROPOSAL_NOT_CREATED',
+      friendlyMessage:
+        'A Proposta Comercial não foi gravada na Oportunidade dentro do TOTVS Protheus (sofreu rollback ou falha de numeração/TES). Nenhum valor foi alterado nos produtos do orçamento.',
+      actionHint:
+        'Verifique na timeline/log o motivo do rollback no Protheus (TES/CFOP do estado ou numeração SXE da tabela ADY) e recompile o WSCROPP.prw atualizado.',
+      technicalError: rawMessage,
+      httpStatus: 422,
+    };
+  }
+
   if (/CLI_CODMUN/i.test(rawMessage) || /variable is not array/i.test(rawMessage)) {
     return {
       errorCode: 'PROTHEUS_TRIGGER_CLI_CODMUN',

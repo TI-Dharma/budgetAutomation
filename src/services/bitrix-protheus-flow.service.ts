@@ -653,16 +653,23 @@ export class BitrixProtheusFlowService {
     }
 
     const pricedItems = itemsWithFiscal.map((sent) => {
+      const byItemCandidate = adzByItem.get(sent.item.padStart(2, '0'));
       const adzMatch =
-        adzByItem.get(sent.item.padStart(2, '0')) || adzByCode.get(sent.productCode);
-      const unitPrice = Number(
-        adzMatch?.unitPrice ?? tableResolution.pricesByProduct[sent.productCode] ?? 0
-      );
-      const priceTableValue = Number(
-        adzMatch?.priceTableValue ?? tableResolution.pricesByProduct[sent.productCode] ?? unitPrice
-      );
+        byItemCandidate &&
+        byItemCandidate.productCode.toUpperCase() === sent.productCode.toUpperCase()
+          ? byItemCandidate
+          : adzByCode.get(sent.productCode);
+
+      if (!adzMatch || !(Number(adzMatch.unitPrice) > 0)) {
+        throw new Error(
+          `PROPOSTA_NAO_CRIADA: Não foi possível confirmar a gravação e o preço do produto "${sent.productCode}" na Proposta "${proposalResult.proposalId}" (Oportunidade "${proposalResult.opportunityId}") na tabela ADZ do Protheus.`
+        );
+      }
+
+      const unitPrice = Number(adzMatch.unitPrice);
+      const priceTableValue = Number(adzMatch.priceTableValue || unitPrice);
       const totalValue = Number(
-        adzMatch?.totalValue ?? Math.round(unitPrice * sent.quantity * 100) / 100
+        adzMatch.totalValue || Math.round(unitPrice * sent.quantity * 100) / 100
       );
       const ncm = adzMatch?.ncm || sent.ncm || '';
       const cst = adzMatch?.cst || sent.previewCst || '000';

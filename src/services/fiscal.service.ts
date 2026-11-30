@@ -450,36 +450,45 @@ export class FiscalService {
     // A. FILIAL 0101 — DHARMACOM
     // =========================================================================
     if (branchId === '0101') {
-      // 1. Cliente Isento / Não Contribuinte (sem IE): TES = "542" (CFOP 6.108 - não gera DIFAL)
+      // 1. Exceção de Material sem ST (CAPA, CLIP, BATERIA ou RÁDIO MÓVEL) dentro de SP ou Isento em SP: TES = "501" (CFOP 5.102)
+      if (uf === 'SP') {
+        if (isMaterialWithoutSt) {
+          return {
+            tes: '501',
+            cfopReference: '5.102',
+            ruleApplied: 'Filial 0101 (DHARMACOM) - Material sem ST (CAPA/CLIP/BATERIA/RÁDIO MÓVEL) para SP',
+            isProtocolState: false,
+            isMaterialWithoutSt: true,
+          };
+        }
+        return {
+          tes: '502',
+          cfopReference: '5.405',
+          ruleApplied: `Filial 0101 (DHARMACOM) - Cliente SP (${isExempt ? 'Isento' : 'Contribuinte'} ➔ TES 502)`,
+          isProtocolState: false,
+          isMaterialWithoutSt: false,
+        };
+      }
+
+      // 2. Cliente Isento / Não Contribuinte FORA DE SP (sem IE): TES = "542" (CFOP 6.108 - operação interestadual, não gera DIFAL)
       if (isExempt) {
         return {
           tes: '542',
           cfopReference: '6.108',
-          ruleApplied: 'Filial 0101 (DHARMACOM) - Cliente Isento / Não Contribuinte (sem IE)',
+          ruleApplied: `Filial 0101 (DHARMACOM) - Cliente Isento / Não Contribuinte Interestadual (${uf} ➔ TES 542)`,
           isProtocolState,
           isMaterialWithoutSt,
         };
       }
 
-      // 3. Exceção de Material sem ST (CAPA, CLIP, BATERIA ou RÁDIO MÓVEL): TES = "501"
+      // 3. Exceção de Material sem ST Interestadual (CAPA, CLIP, BATERIA ou RÁDIO MÓVEL): TES = "501" (CFOP 6.102)
       if (isMaterialWithoutSt) {
         return {
           tes: '501',
-          cfopReference: uf === 'SP' ? '5.102' : '6.102',
+          cfopReference: '6.102',
           ruleApplied: `Filial 0101 (DHARMACOM) - Exceção de Material sem ST (CAPA/CLIP/BATERIA/RÁDIO MÓVEL) para ${uf}`,
           isProtocolState,
           isMaterialWithoutSt,
-        };
-      }
-
-      // 2. Cliente Contribuinte de São Paulo (UF === "SP"): TES = "502" (CFOP 5.405)
-      if (uf === 'SP') {
-        return {
-          tes: '502',
-          cfopReference: '5.405',
-          ruleApplied: 'Filial 0101 (DHARMACOM) - Cliente Contribuinte SP',
-          isProtocolState: false,
-          isMaterialWithoutSt: false,
         };
       }
 
@@ -508,24 +517,24 @@ export class FiscalService {
     // =========================================================================
     // B. FILIAL 0202 — DHARMASERV
     // =========================================================================
-    // 1. Cliente Isento / Não Contribuinte: TES = "501" (CFOP 6.108)
-    if (isExempt) {
-      return {
-        tes: '501',
-        cfopReference: '6.108',
-        ruleApplied: 'Filial 0202 (DHARMASERV) - Cliente Isento / Não Contribuinte (sem IE)',
-        isProtocolState,
-        isMaterialWithoutSt,
-      };
-    }
-
-    // 2. Cliente de São Paulo (UF === "SP"): TES = "513" (CFOP 5.405)
+    // 1. Cliente de São Paulo (UF === "SP"): TES = "513" (CFOP 5.405)
     if (uf === 'SP') {
       return {
         tes: '513',
         cfopReference: '5.405',
-        ruleApplied: 'Filial 0202 (DHARMASERV) - Cliente Contribuinte SP',
+        ruleApplied: `Filial 0202 (DHARMASERV) - Cliente SP (${isExempt ? 'Isento' : 'Contribuinte'})`,
         isProtocolState: false,
+        isMaterialWithoutSt,
+      };
+    }
+
+    // 2. Cliente Isento / Não Contribuinte FORA DE SP: TES = "501" (CFOP 6.108)
+    if (isExempt) {
+      return {
+        tes: '501',
+        cfopReference: '6.108',
+        ruleApplied: `Filial 0202 (DHARMASERV) - Cliente Isento / Não Contribuinte Interestadual (${uf})`,
+        isProtocolState,
         isMaterialWithoutSt,
       };
     }
@@ -710,11 +719,11 @@ export class FiscalService {
     }
 
     // Filial 0101 (DHARMACOM)
-    if (params.isExempt) {
-      return ['024', '023', '025', '026', '027', '028', '029', '030', '003'];
-    }
     if (uf === 'SP') {
       return ['003', '004', '005'];
+    }
+    if (params.isExempt) {
+      return ['024', '023', '025', '026', '027', '028', '029', '030', '003'];
     }
     if (INTERSTATE_ICMS_12_STATES.has(uf)) {
       return ['005', '003', '004'];

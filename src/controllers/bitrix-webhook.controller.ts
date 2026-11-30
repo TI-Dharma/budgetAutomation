@@ -218,7 +218,8 @@ export class BitrixWebhookController {
 
     let input: Stage1OpportunityInput | null = null;
     try {
-      input = parseStage1Body(req.body);
+      const mergedPayload = { ...(req.query || {}), ...(req.body || {}) };
+      input = parseStage1Body(mergedPayload);
       input.dryRun = String(req.query.dryRun ?? '').toLowerCase() === 'true';
 
       const result = await bitrixProtheusFlowService.processStage1Opportunity(input);
@@ -246,7 +247,8 @@ export class BitrixWebhookController {
 
     let input: Stage2ProposalInput | null = null;
     try {
-      input = parseStage2Body(req.body);
+      const mergedPayload = { ...(req.query || {}), ...(req.body || {}) };
+      input = parseStage2Body(mergedPayload);
       input.dryRun = String(req.query.dryRun ?? '').toLowerCase() === 'true';
       input.skipBitrixUpdate = String(req.query.skipBitrixUpdate ?? '').toLowerCase() === 'true';
 
