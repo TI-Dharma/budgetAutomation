@@ -174,6 +174,9 @@ export class BitrixProtheusFlowService {
           cnpj: fiscal.cnpj,
           uf: fiscal.uf,
           isExempt: fiscal.isExempt,
+          indIEDest: fiscal.indIEDest,
+          fiscalSource: fiscal.fiscalSource,
+          fromCache: Boolean(fiscal.fromCache),
           stateRegistration: customerPayload.stateRegistration,
         },
         customer: existingCustomer
@@ -244,6 +247,9 @@ export class BitrixProtheusFlowService {
         cnpj: fiscal.cnpj,
         uf: fiscal.uf,
         isExempt: fiscal.isExempt,
+        indIEDest: fiscal.indIEDest,
+        fiscalSource: fiscal.fiscalSource,
+        fromCache: Boolean(fiscal.fromCache),
         stateRegistration: customerPayload.stateRegistration,
       },
       customer: {
@@ -381,9 +387,12 @@ export class BitrixProtheusFlowService {
       sa1Customer = await protheusService.findCustomerByCnpj(rawCnpj);
     }
 
-    // 2. Dados Fiscais (UF e Isenção via cnpj.ws, com fallback para SA1 se CNPJ não informado no teste direto por opportunityId)
+    // 2. Dados Fiscais (UF e Isenção via SEFAZ/CNPJA com cache persistente, fallback para SA1 se falhar)
     let uf = sa1Customer?.state || '';
     let isExempt = false;
+    let indIEDest: '1' | '2' | '9' = '1';
+    let fiscalSource: string = 'PROTHEUS_SA1';
+    let fiscalFromCache = false;
     let resolvedCnpj = rawCnpj || sa1Customer?.cnpj || '';
 
     if (resolvedCnpj.length === 14) {
@@ -391,15 +400,20 @@ export class BitrixProtheusFlowService {
         const fiscalInfo = await cnpjService.getFiscalInfo(resolvedCnpj);
         uf = fiscalInfo.uf;
         isExempt = fiscalInfo.isExempt;
+        indIEDest = fiscalInfo.indIEDest;
+        fiscalSource = fiscalInfo.fiscalSource;
+        fiscalFromCache = Boolean(fiscalInfo.fromCache);
       } catch (err: any) {
-        console.warn(`[Stage2Proposal] Aviso ao consultar cnpj.ws (${err.message}). Usando dados da SA1.`);
+        console.warn(`[Stage2Proposal] Aviso ao consultar CNPJ/SEFAZ (${err.message}). Usando dados da SA1.`);
         if (!uf) throw err;
         const ie = String(sa1Customer?.stateRegistration || '').trim().toUpperCase();
         isExempt = !ie || ie === 'ISENTO' || ie === 'ISENTA';
+        indIEDest = isExempt ? '9' : '1';
       }
     } else if (uf) {
       const ie = String(sa1Customer?.stateRegistration || '').trim().toUpperCase();
       isExempt = !ie || ie === 'ISENTO' || ie === 'ISENTA';
+      indIEDest = isExempt ? '9' : '1';
     } else {
       throw new Error(
         `Não foi possível determinar a UF/regime fiscal do cliente da Oportunidade ${opportunityRecord.opportunityId}. Informe o CNPJ no payload.`
@@ -860,6 +874,9 @@ export class BitrixProtheusFlowService {
         cnpj: resolvedCnpj,
         uf,
         isExempt,
+        indIEDest,
+        fiscalSource,
+        fromCache: fiscalFromCache,
         taxRegime: isExempt ? 'ISENTO / NÃO CONTRIBUINTE' : 'CONTRIBUINTE ICMS',
         paymentCondition: paymentResolution,
         priceTable: tableResolution.tableId,

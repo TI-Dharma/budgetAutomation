@@ -2,6 +2,8 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
+export type CccApiProvider = 'infosimples' | 'cnpja' | 'none';
+
 export interface EnvConfig {
   PORT: number;
   PROTHEUS_API_URL: string;
@@ -47,6 +49,10 @@ export interface EnvConfig {
   BITRIX_PRODUCT_ST_UNIT_PROP: string;
   BITRIX_PRODUCT_UNIT_PRICE_PROP: string;
   CNPJ_API_URL: string;
+  CNPJA_OPEN_API_URL: string;
+  CCC_API_PROVIDER: CccApiProvider;
+  CCC_API_TOKEN: string;
+  FISCAL_CACHE_TTL_DAYS: number;
 }
 
 function getEnvOrThrow(key: string, defaultValue?: string): string {
@@ -59,6 +65,21 @@ function getEnvOrThrow(key: string, defaultValue?: string): string {
 
 function normalizeTrailingSlash(url: string): string {
   return url.endsWith('/') ? url : `${url}/`;
+}
+
+function parsePositiveNumber(raw: string | undefined, fallback: number): number {
+  const num = Number(raw);
+  return Number.isFinite(num) && num > 0 ? num : fallback;
+}
+
+function parseCccProvider(raw: string | undefined): CccApiProvider {
+  const normalized = String(raw || '')
+    .trim()
+    .toLowerCase();
+  if (normalized === 'infosimples' || normalized === 'cnpja' || normalized === 'none') {
+    return normalized;
+  }
+  return 'cnpja';
 }
 
 export const env: EnvConfig = {
@@ -129,4 +150,10 @@ export const env: EnvConfig = {
   CNPJ_API_URL: normalizeTrailingSlash(
     process.env.CNPJ_API_URL?.trim() || 'https://publica.cnpj.ws/cnpj/'
   ),
+  CNPJA_OPEN_API_URL: (
+    process.env.CNPJA_OPEN_API_URL?.trim() || 'https://open.cnpja.com/office'
+  ).replace(/\/+$/, ''),
+  CCC_API_PROVIDER: parseCccProvider(process.env.CCC_API_PROVIDER),
+  CCC_API_TOKEN: process.env.CCC_API_TOKEN?.trim() || '',
+  FISCAL_CACHE_TTL_DAYS: parsePositiveNumber(process.env.FISCAL_CACHE_TTL_DAYS, 15),
 };
