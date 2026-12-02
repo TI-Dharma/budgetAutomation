@@ -261,39 +261,141 @@ export class ProtheusService {
   }
 
   /**
-   * 1B. Cadastrar Cliente automaticamente no Protheus (SA1 / MATA030) caso não exista
+   * Normaliza texto para envio ao Protheus (remove acentos, converte para maiúsculas e limita ao tamanho SX3)
+   */
+  private sanitizeProtheusText(value: string | undefined, fallback: string, maxLength: number): string {
+    const cleaned = String(value || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toUpperCase();
+    const resolved = cleaned || fallback;
+    return resolved.slice(0, maxLength).trim();
+  }
+
+  /**
+   * 1B. Cadastrar Cliente automaticamente no Protheus (SA1 / MATA030 via T-Talk customerVendor) caso não exista
    */
   public async createCustomer(customerData: CreateProtheusCustomerDTO): Promise<ProtheusCustomer> {
     const cleanCnpj = this.sanitizeCnpj(customerData.cnpj);
-    const personType = customerData.personType ?? (cleanCnpj.length === 11 ? 'F' : 'J');
+    if (!cleanCnpj) {
+      throw new Error('CNPJ/CPF inválido ou vazio para inclusão automática na SA1 do Protheus.');
+    }
+
+    const entityType: 'J' | 'F' =
+      customerData.personType ?? (cleanCnpj.length === 11 ? 'F' : 'J');
+    const storeId = '0001';
+
+    const cleanName = this.sanitizeProtheusText(customerData.name, 'CLIENTE BITRIX', 80);
+    const cleanShortName = this.sanitizeProtheusText(
+      customerData.shortName || cleanName,
+      cleanName,
+      50
+    );
+    const cleanAddress = this.sanitizeProtheusText(
+      customerData.address,
+      'ENDERECO NAO INFORMADO',
+      80
+    );
+    const cleanDistrict = this.sanitizeProtheusText(customerData.neighborhood, 'CENTRO', 60);
+    const cleanCity = this.sanitizeProtheusText(customerData.city, 'SAO PAULO', 60);
+    const cleanState = this.sanitizeProtheusText(customerData.state, 'SP', 2);
+
+    const rawCityDigits = String(customerData.cityCode || '').replace(/\D/g, '');
+    const cleanCityCode = (
+      rawCityDigits.length === 7 ? rawCityDigits.slice(2) : rawCityDigits || '50308'
+    ).slice(0, 5);
+
+    const rawZipDigits = String(customerData.zipCode || '').replace(/\D/g, '');
+    const cleanZip = (rawZipDigits.length === 8 ? rawZipDigits : '01001000').slice(0, 8);
+
+    const cleanIe = this.sanitizeProtheusText(customerData.stateRegistration, 'ISENTO', 18);
+
+    const phoneDigits = String(customerData.phone || '').replace(/\D/g, '');
+    let diallingCode = '';
+    let phoneNumber = '';
+    if (phoneDigits.length >= 10 && phoneDigits.length <= 11) {
+      diallingCode = phoneDigits.slice(0, 2);
+      phoneNumber = phoneDigits.slice(2, 17);
+    } else if (phoneDigits.length > 0) {
+      phoneNumber = phoneDigits.slice(0, 15);
+    }
+
+    const cleanEmail = String(customerData.email || '').trim();
 
     const payload = {
-      name: customerData.name,
-      shortName: (customerData.shortName || customerData.name).substring(0, 20),
-      cnpj: cleanCnpj,
-      personType,
-      email: customerData.email || '',
-      phone: customerData.phone || '',
-      address: customerData.address || 'ENDERECO NAO INFORMADO',
-      neighborhood: customerData.neighborhood || 'CENTRO',
-      city: customerData.city || 'SAO PAULO',
-      cityCode: customerData.cityCode || '50308',
-      state: customerData.state || 'SP',
-      zipCode: String(customerData.zipCode || '01001000').replace(/\D/g, ''),
-      stateRegistration: customerData.stateRegistration || 'ISENTO',
+      type: 1, // 1 = Cliente (SA1) no padrão T-Talk customerVendor
+      storeId,
+      shortName: cleanShortName,
+      name: cleanName,
+      entityType,
+      strategicCustomerType: 'F', // A1_TIPO = Consumidor Final
+      registerSituation: '2', // A1_MSBLQL = Ativo
+      GovernmentalInformation: [
+        {
+          id: cleanCnpj,
+          name: 'CPF|CNPJ',
+          scope: 'CPF|CNPJ',
+        },
+        {
+          id: cleanIe,
+          name: 'INSCRICAO ESTADUAL',
+          scope: 'INSCRICAO ESTADUAL',
+        },
+      ],
+      address: {
+        address: cleanAddress,
+        number: '',
+        complement: '',
+        district: cleanDistrict,
+        zipCode: cleanZip,
+        mainAddress: true,
+        city: {
+          cityCode: cleanCityCode,
+          cityInternalId: cleanCityCode,
+          cityDescription: cleanCity,
+        },
+        state: {
+          stateId: cleanState,
+          stateInternalId: cleanState,
+        },
+        country: {
+          countryCode: '105',
+          countryInternalId: '105',
+        },
+      },
+      listOfCommunicationInformation: [
+        {
+          type: '',
+          diallingCode,
+          phoneNumber,
+          email: cleanEmail,
+        },
+      ],
     };
 
     const endpoint = '/api/crm/v1/customerVendor';
-    console.log(`[ProtheusService][Cadastro Cliente MATA030] POST ${endpoint}`);
+    console.log(
+      `[ProtheusService][Cadastro Cliente MATA030] POST ${endpoint} (CNPJ: ${cleanCnpj}, UF: ${cleanState}, IE: ${cleanIe}, type: 1)`
+    );
 
     try {
       const response = await this.api.post(endpoint, payload);
       const data = response.data;
 
-      const code = String(data?.code ?? data?.A1_COD ?? '').trim();
-      const storeId = String(data?.storeId ?? data?.A1_LOJA ?? '0001').trim();
+      let code = String(
+        data?.code ?? data?.Code ?? data?.A1_COD ?? data?.items?.[0]?.code ?? ''
+      ).trim();
+      let resolvedStoreId = String(
+        data?.storeId ?? data?.StoreId ?? data?.A1_LOJA ?? data?.items?.[0]?.storeId ?? storeId
+      ).trim();
 
       if (!code) {
+        const persisted = await this.findCustomerByCnpj(cleanCnpj);
+        if (persisted) {
+          return persisted;
+        }
         throw new Error(
           `Protheus não retornou o código do cliente (code/A1_COD) ao cadastrar na SA1. Resposta: ${JSON.stringify(data)}`
         );
@@ -301,12 +403,12 @@ export class ProtheusService {
 
       return {
         code,
-        storeId,
-        name: customerData.name,
-        shortName: payload.shortName,
+        storeId: resolvedStoreId,
+        name: cleanName,
+        shortName: cleanShortName,
         cnpj: cleanCnpj,
-        state: payload.state,
-        stateRegistration: payload.stateRegistration,
+        state: cleanState,
+        stateRegistration: cleanIe,
         blocked: false,
       };
     } catch (error: any) {
