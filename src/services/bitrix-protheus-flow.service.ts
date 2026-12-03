@@ -125,6 +125,7 @@ export class BitrixProtheusFlowService {
 
     // 2. Consolida dados do cliente (Payload > Bitrix > CNPJ.ws/CCC)
     const customerPayload = {
+      branchId,
       name:
         input.customer?.name ||
         ctx?.customer.name ||

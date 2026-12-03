@@ -74,10 +74,28 @@ Static Function fCreateCli(oJson, oResponse)
     Local cEmail    := ""
     Local cContrib  := "1"
     Local cFormPag  := "B"
+    Local cNaturez  := "11001001"
+    Local cBranchId := "0101"
+    Local cContato  := "BITRIX24"
     Local cCodCli   := ""
     Local cLojCli   := "0001"
     Local cErrFile  := ""
     Local cFilSa1   := xFilial("SA1")
+
+    If oJson:HasProperty("branchId") .And. !Empty(oJson["branchId"])
+        cBranchId := AllTrim(oJson["branchId"])
+        If cBranchId == "0202"
+            cNaturez := "11003001"
+        EndIf
+    EndIf
+    If oJson:HasProperty("natureza") .And. !Empty(oJson["natureza"])
+        cNaturez := AllTrim(oJson["natureza"])
+    ElseIf oJson:HasProperty("nature") .And. !Empty(oJson["nature"])
+        cNaturez := AllTrim(oJson["nature"])
+    EndIf
+    If oJson:HasProperty("contact") .And. !Empty(oJson["contact"])
+        cContato := SubStr(AllTrim(oJson["contact"]), 1, TamSX3("A1_CONTATO")[1])
+    EndIf
 
     If oJson:HasProperty("cnpj") .And. !Empty(oJson["cnpj"])
         cCgc := AllTrim(oJson["cnpj"])
@@ -188,20 +206,58 @@ Static Function fCreateCli(oJson, oResponse)
     aAdd(aSA1, {"A1_COD_MUN", cCodMun,                                        Nil})
     aAdd(aSA1, {"A1_MUN",     PadR(cMun, TamSX3("A1_MUN")[1]),                Nil})
     aAdd(aSA1, {"A1_CEP",     cCep,                                           Nil})
+    aAdd(aSA1, {"A1_NATUREZ", PadR(cNaturez, TamSX3("A1_NATUREZ")[1]),        Nil})
+    aAdd(aSA1, {"A1_CONTATO", PadR(cContato, TamSX3("A1_CONTATO")[1]),        Nil})
     aAdd(aSA1, {"A1_CGC",     PadR(cCgc, TamSX3("A1_CGC")[1]),                Nil})
     aAdd(aSA1, {"A1_INSCR",   PadR(cInscr, TamSX3("A1_INSCR")[1]),            Nil})
     aAdd(aSA1, {"A1_PAIS",    "105",                                          Nil})
     aAdd(aSA1, {"A1_CONTRIB", cContrib,                                       Nil})
     aAdd(aSA1, {"A1_MSBLQL",  "2",                                            Nil})
 
+    If Empty(cDdd) .And. X3Obrigat("A1_DDD")
+        cDdd := "11"
+    EndIf
+    If Empty(cTel) .And. X3Obrigat("A1_TEL")
+        cTel := "00000000"
+    EndIf
     If !Empty(cDdd)
-        aAdd(aSA1, {"A1_DDD", cDdd, Nil})
+        aAdd(aSA1, {"A1_DDD", PadR(cDdd, TamSX3("A1_DDD")[1]), Nil})
     EndIf
     If !Empty(cTel)
-        aAdd(aSA1, {"A1_TEL", cTel, Nil})
+        aAdd(aSA1, {"A1_TEL", PadR(cTel, TamSX3("A1_TEL")[1]), Nil})
     EndIf
     If !Empty(cEmail)
         aAdd(aSA1, {"A1_EMAIL", PadR(cEmail, TamSX3("A1_EMAIL")[1]), Nil})
+    EndIf
+    If SA1->(FieldPos("A1_CODPAIS")) > 0
+        aAdd(aSA1, {"A1_CODPAIS", "01058", Nil})
+    EndIf
+    If SA1->(FieldPos("A1_TPFRET")) > 0
+        aAdd(aSA1, {"A1_TPFRET", "C", Nil})
+    EndIf
+    If SA1->(FieldPos("A1_RISCO")) > 0
+        aAdd(aSA1, {"A1_RISCO", "A", Nil})
+    EndIf
+    If SA1->(FieldPos("A1_ENDCOB")) > 0
+        aAdd(aSA1, {"A1_ENDCOB",  PadR(cEnd, TamSX3("A1_ENDCOB")[1]),      Nil})
+        aAdd(aSA1, {"A1_BAIRROC", PadR(cBairro, TamSX3("A1_BAIRROC")[1]), Nil})
+        aAdd(aSA1, {"A1_MUNC",    PadR(cMun, TamSX3("A1_MUNC")[1]),       Nil})
+        aAdd(aSA1, {"A1_ESTC",    cEst,                                    Nil})
+    EndIf
+    If SA1->(FieldPos("A1_ENDENT")) > 0
+        aAdd(aSA1, {"A1_ENDENT",  PadR(cEnd, TamSX3("A1_ENDENT")[1]),      Nil})
+        aAdd(aSA1, {"A1_BAIRROE", PadR(cBairro, TamSX3("A1_BAIRROE")[1]), Nil})
+        aAdd(aSA1, {"A1_MUNE",    PadR(cMun, TamSX3("A1_MUNE")[1]),       Nil})
+        aAdd(aSA1, {"A1_ESTE",    cEst,                                    Nil})
+    EndIf
+    If SA1->(FieldPos("A1_RECCOFI")) > 0
+        aAdd(aSA1, {"A1_RECCOFI", "N", Nil})
+    EndIf
+    If SA1->(FieldPos("A1_RECCSLL")) > 0
+        aAdd(aSA1, {"A1_RECCSLL", "N", Nil})
+    EndIf
+    If SA1->(FieldPos("A1_RECPIS")) > 0
+        aAdd(aSA1, {"A1_RECPIS", "N", Nil})
     EndIf
     If SA1->(FieldPos("A1_ZZFPAG")) > 0
         aAdd(aSA1, {"A1_ZZFPAG", cFormPag, Nil})
@@ -231,6 +287,7 @@ Static Function fCreateCli(oJson, oResponse)
     oResponse["message"]       := "Cliente incluido com sucesso na SA1"
     oResponse["code"]          := AllTrim(SA1->A1_COD)
     oResponse["storeId"]       := AllTrim(SA1->A1_LOJA)
+    oResponse["nature"]        := AllTrim(cNaturez)
     oResponse["paymentMethod"] := IIf(SA1->(FieldPos("A1_ZZFPAG")) > 0, AllTrim(SA1->A1_ZZFPAG), cFormPag)
 Return Nil
 

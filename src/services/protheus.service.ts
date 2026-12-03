@@ -15,6 +15,7 @@ export interface ProtheusCustomer {
 }
 
 export interface CreateProtheusCustomerDTO {
+  branchId?: string;
   name: string;
   shortName?: string;
   cnpj: string;
@@ -28,6 +29,7 @@ export interface CreateProtheusCustomerDTO {
   state?: string;
   zipCode?: string;
   stateRegistration?: string;
+  nature?: string;
   isExempt?: boolean;
   paymentMethod?: 'B' | 'D';
 }
@@ -327,6 +329,12 @@ export class ProtheusService {
 
     const cleanEmail = String(customerData.email || '').trim();
     const formPagamento: 'B' | 'D' = customerData.paymentMethod === 'D' ? 'D' : 'B';
+    const resolvedBranch = String(
+      customerData.branchId || env.PROTHEUS_DEFAULT_BRANCH || '0101'
+    ).trim();
+    const natureza = String(
+      customerData.nature || (resolvedBranch === '0202' ? '11003001' : '11001001')
+    ).trim();
 
     const buildCustomerResult = async (data: any): Promise<ProtheusCustomer> => {
       const code = String(
@@ -358,10 +366,10 @@ export class ProtheusService {
       };
     };
 
-    // 1º Tenta o endpoint customizado do WSCROPP.prw (/custom_opportunity/customer), que preenche A1_ZZFPAG e A1_CONTRIB
+    // 1º Tenta o endpoint customizado do WSCROPP.prw (/custom_opportunity/customer), que preenche A1_ZZFPAG, A1_NATUREZ e A1_CONTRIB
     const customEndpoint = '/custom_opportunity/customer';
     const customCustomerPayload = {
-      branchId: env.PROTHEUS_DEFAULT_BRANCH || '0101',
+      branchId: resolvedBranch,
       storeId,
       cnpj: cleanCnpj,
       personType: entityType,
@@ -377,13 +385,14 @@ export class ProtheusService {
       phoneArea: diallingCode,
       phone: phoneNumber,
       email: cleanEmail,
+      natureza,
       isExempt: Boolean(customerData.isExempt),
       formPagamento,
     };
 
     try {
       console.log(
-        `[ProtheusService][Cadastro Cliente WSCROPP] POST ${customEndpoint} (CNPJ: ${cleanCnpj}, UF: ${cleanState}, IE: ${cleanIe}, A1_ZZFPAG: ${formPagamento})`
+        `[ProtheusService][Cadastro Cliente WSCROPP] POST ${customEndpoint} (CNPJ: ${cleanCnpj}, UF: ${cleanState}, IE: ${cleanIe}, Natureza: ${natureza}, A1_ZZFPAG: ${formPagamento})`
       );
       const customRes = await this.api.post(customEndpoint, customCustomerPayload);
       const customData = customRes.data;
