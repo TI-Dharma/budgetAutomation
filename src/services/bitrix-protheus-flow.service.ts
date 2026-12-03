@@ -32,6 +32,7 @@ export interface Stage1OpportunityInput {
   salesmanCode?: string;
   process?: string;
   stage?: string;
+  paymentMethod?: 'B' | 'D';
   customer?: {
     name?: string;
     shortName?: string;
@@ -72,6 +73,7 @@ export interface Stage2ProposalInput {
   operationType?: string;
   deliveryDays?: string;
   freightType?: 'C' | 'F';
+  paymentMethod?: 'B' | 'D';
   items?: ProposalItemInput[];
   dryRun?: boolean;
   skipBitrixUpdate?: boolean;
@@ -118,7 +120,10 @@ export class BitrixProtheusFlowService {
       throw new Error(`Filial inválida: "${branchId}". Permitidas: 0101 (DHARMACOM) e 0202 (DHARMASERV).`);
     }
 
-    // 2. Consolida dados do cliente (Payload > Bitrix > CNPJ.ws)
+    const resolvedPaymentMethod: 'B' | 'D' = input.paymentMethod || 'B';
+    const resolvedPaymentMethodLabel = resolvedPaymentMethod === 'D' ? 'Depósito' : 'Boleto';
+
+    // 2. Consolida dados do cliente (Payload > Bitrix > CNPJ.ws/CCC)
     const customerPayload = {
       name:
         input.customer?.name ||
@@ -145,6 +150,8 @@ export class BitrixProtheusFlowService {
         ctx?.customer.stateRegistration ||
         cnpjDetails.stateRegistration ||
         (fiscal.isExempt ? 'ISENTO' : undefined),
+      isExempt: fiscal.isExempt,
+      paymentMethod: resolvedPaymentMethod,
     };
 
     // 3. Resolve vendedor via src/config/vendedores.json (nome no payload > campo Responsável TOTVS > usuário Bitrix > padrão)
@@ -177,6 +184,7 @@ export class BitrixProtheusFlowService {
           indIEDest: fiscal.indIEDest,
           fiscalSource: fiscal.fiscalSource,
           fromCache: Boolean(fiscal.fromCache),
+          paymentMethod: { code: resolvedPaymentMethod, label: resolvedPaymentMethodLabel },
           stateRegistration: customerPayload.stateRegistration,
         },
         customer: existingCustomer
@@ -250,6 +258,7 @@ export class BitrixProtheusFlowService {
         indIEDest: fiscal.indIEDest,
         fiscalSource: fiscal.fiscalSource,
         fromCache: Boolean(fiscal.fromCache),
+        paymentMethod: { code: resolvedPaymentMethod, label: resolvedPaymentMethodLabel },
         stateRegistration: customerPayload.stateRegistration,
       },
       customer: {
@@ -627,6 +636,12 @@ export class BitrixProtheusFlowService {
           taxRegime: isExempt ? 'ISENTO / NÃO CONTRIBUINTE' : 'CONTRIBUINTE ICMS',
           exemptTableApplied: exemptTableInfo ? exemptTableInfo.tableId : null,
           exemptDestinationIcmsRate: exemptTableInfo ? exemptTableInfo.icmsRate : null,
+          paymentMethod: input.paymentMethod
+            ? {
+                code: input.paymentMethod,
+                label: input.paymentMethod === 'D' ? 'Depósito' : 'Boleto',
+              }
+            : null,
           paymentCondition: paymentResolution,
           priceTableSelected: tableResolution.tableId,
           priceTableCoveredAll: tableResolution.coveredAll,
@@ -680,6 +695,7 @@ export class BitrixProtheusFlowService {
       priceTable: tableResolution.tableId,
       deliveryDays,
       freightType,
+      paymentMethod: input.paymentMethod,
       uf,
       isExempt,
       items: itemsWithFiscal.map((it) => ({
@@ -862,7 +878,13 @@ export class BitrixProtheusFlowService {
         `• Validade da Proposta (SCJ): ${proposalResult.validityDateBr} (${proposalResult.validityDate})`,
         `• Oportunidade (AD1): ${proposalResult.opportunityId} | Orçamento (SCJ): ${proposalResult.budgetId || 'N/A'}`,
         `• Filial: ${branchId} | UF: ${uf} (${isExempt ? 'Isento' : 'Contribuinte'})`,
-        `• Tabela de Preço (DA0): ${tableResolution.tableId} | Condição Pagto (SE4): ${paymentResolution.code} (${paymentResolution.label})`,
+        `• Tabela de Preço (DA0): ${tableResolution.tableId} | Condição Pagto (SE4): ${paymentResolution.code} (${paymentResolution.label})${
+          input.paymentMethod
+            ? ` | Forma Pagto (A1_ZZFPAG): ${input.paymentMethod} (${
+                input.paymentMethod === 'D' ? 'Depósito' : 'Boleto'
+              })`
+            : ''
+        }`,
         `• Itens precificados pelo Protheus (ADZ/SCK/SB1):`,
         ...pricedItems.map(
           (i) =>
@@ -917,6 +939,12 @@ export class BitrixProtheusFlowService {
         taxRegime: isExempt ? 'ISENTO / NÃO CONTRIBUINTE' : 'CONTRIBUINTE ICMS',
         exemptTableApplied: exemptTableInfo ? exemptTableInfo.tableId : null,
         exemptDestinationIcmsRate: exemptTableInfo ? exemptTableInfo.icmsRate : null,
+        paymentMethod: input.paymentMethod
+          ? {
+              code: input.paymentMethod,
+              label: input.paymentMethod === 'D' ? 'Depósito' : 'Boleto',
+            }
+          : null,
         paymentCondition: paymentResolution,
         priceTable: tableResolution.tableId,
         priceTableCoveredAll: tableResolution.coveredAll,

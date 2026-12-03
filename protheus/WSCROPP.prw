@@ -6,11 +6,29 @@
     WebService REST para criacao de Oportunidades de Venda (AD1 - FATA300)
     e Propostas Comerciais vinculadas (ADY/ADZ - FATA600) com precificacao nativa
 /*/
-WSRESTFUL custom_opportunity DESCRIPTION "Integracao de Oportunidades e Propostas Comerciais CRM"
+WSRESTFUL custom_opportunity DESCRIPTION "Integracao de Oportunidades, Clientes SA1 e Propostas Comerciais CRM"
     WSDATA cResponse AS CHARACTER
 
-    WSMETHOD POST MAIN DESCRIPTION "Criar Oportunidade ou Proposta Comercial" WSSYNTAX "/opportunity" PATH "/opportunity"
+    WSMETHOD POST MAIN     DESCRIPTION "Criar Oportunidade ou Proposta Comercial" WSSYNTAX "/opportunity" PATH "/opportunity"
+    WSMETHOD POST CUSTOMER DESCRIPTION "Criar ou Atualizar Cliente SA1"           WSSYNTAX "/customer"    PATH "/customer"
 END WSRESTFUL
+
+WSMETHOD POST CUSTOMER WSRESTFUL custom_opportunity
+    Local cBody     := Self:GetContent()
+    Local oJson     := JsonObject():New()
+    Local oResponse := JsonObject():New()
+
+    Self:SetContentType("application/json; charset=utf-8")
+
+    If oJson:FromJson(cBody) != Nil
+        SetRestFault(400, "JSON invalido no corpo da requisicao")
+        Return .F.
+    EndIf
+
+    fCreateCli(oJson, @oResponse)
+
+    Self:SetResponse(oResponse:ToJson())
+Return .T.
 
 WSMETHOD POST MAIN WSRESTFUL custom_opportunity
     Local cBody     := Self:GetContent()
@@ -34,6 +52,187 @@ WSMETHOD POST MAIN WSRESTFUL custom_opportunity
 
     Self:SetResponse(oResponse:ToJson())
 Return .T.
+
+//=============================================================================
+// FUNCAO 0: Criar ou Atualizar Cliente na SA1 (MATA030) com A1_ZZFPAG
+//=============================================================================
+Static Function fCreateCli(oJson, oResponse)
+    Local aSA1      := {}
+    Local cCgc      := ""
+    Local cPessoa   := "J"
+    Local cNome     := "CLIENTE BITRIX"
+    Local cNReduz   := "CLIENTE BITRIX"
+    Local cEnd      := "ENDERECO NAO INFORMADO"
+    Local cBairro   := "CENTRO"
+    Local cEst      := "SP"
+    Local cCodMun   := "50308"
+    Local cMun      := "SAO PAULO"
+    Local cCep      := "01001000"
+    Local cInscr    := "ISENTO"
+    Local cDdd      := ""
+    Local cTel      := ""
+    Local cEmail    := ""
+    Local cContrib  := "1"
+    Local cFormPag  := "B"
+    Local cCodCli   := ""
+    Local cLojCli   := "0001"
+    Local cErrFile  := ""
+    Local cFilSa1   := xFilial("SA1")
+
+    If oJson:HasProperty("cnpj") .And. !Empty(oJson["cnpj"])
+        cCgc := AllTrim(oJson["cnpj"])
+    EndIf
+    If Empty(cCgc)
+        oResponse["success"] := .F.
+        oResponse["message"] := "CNPJ/CPF obrigatorio para inclusao na SA1"
+        Return Nil
+    EndIf
+
+    If oJson:HasProperty("personType") .And. !Empty(oJson["personType"])
+        cPessoa := Upper(SubStr(AllTrim(oJson["personType"]), 1, 1))
+    ElseIf Len(cCgc) == 11
+        cPessoa := "F"
+    EndIf
+    If oJson:HasProperty("name") .And. !Empty(oJson["name"])
+        cNome := SubStr(AllTrim(oJson["name"]), 1, TamSX3("A1_NOME")[1])
+    EndIf
+    If oJson:HasProperty("shortName") .And. !Empty(oJson["shortName"])
+        cNReduz := SubStr(AllTrim(oJson["shortName"]), 1, TamSX3("A1_NREDUZ")[1])
+    Else
+        cNReduz := SubStr(cNome, 1, TamSX3("A1_NREDUZ")[1])
+    EndIf
+    If oJson:HasProperty("address") .And. !Empty(oJson["address"])
+        cEnd := SubStr(AllTrim(oJson["address"]), 1, TamSX3("A1_END")[1])
+    EndIf
+    If oJson:HasProperty("neighborhood") .And. !Empty(oJson["neighborhood"])
+        cBairro := SubStr(AllTrim(oJson["neighborhood"]), 1, TamSX3("A1_BAIRRO")[1])
+    EndIf
+    If oJson:HasProperty("state") .And. !Empty(oJson["state"])
+        cEst := PadR(Upper(AllTrim(oJson["state"])), TamSX3("A1_EST")[1])
+    EndIf
+    If oJson:HasProperty("cityCode") .And. !Empty(oJson["cityCode"])
+        cCodMun := PadR(AllTrim(oJson["cityCode"]), TamSX3("A1_COD_MUN")[1])
+    EndIf
+    If oJson:HasProperty("city") .And. !Empty(oJson["city"])
+        cMun := SubStr(Upper(AllTrim(oJson["city"])), 1, TamSX3("A1_MUN")[1])
+    EndIf
+    If oJson:HasProperty("zipCode") .And. !Empty(oJson["zipCode"])
+        cCep := PadR(AllTrim(oJson["zipCode"]), TamSX3("A1_CEP")[1])
+    EndIf
+    If oJson:HasProperty("stateRegistration") .And. !Empty(oJson["stateRegistration"])
+        cInscr := SubStr(Upper(AllTrim(oJson["stateRegistration"])), 1, TamSX3("A1_INSCR")[1])
+    EndIf
+    If oJson:HasProperty("phoneArea") .And. !Empty(oJson["phoneArea"])
+        cDdd := SubStr(AllTrim(oJson["phoneArea"]), 1, TamSX3("A1_DDD")[1])
+    EndIf
+    If oJson:HasProperty("phone") .And. !Empty(oJson["phone"])
+        cTel := SubStr(AllTrim(oJson["phone"]), 1, TamSX3("A1_TEL")[1])
+    EndIf
+    If oJson:HasProperty("email") .And. !Empty(oJson["email"])
+        cEmail := SubStr(AllTrim(oJson["email"]), 1, TamSX3("A1_EMAIL")[1])
+    EndIf
+    If oJson:HasProperty("storeId") .And. !Empty(oJson["storeId"])
+        cLojCli := PadR(AllTrim(oJson["storeId"]), TamSX3("A1_LOJA")[1])
+    Else
+        cLojCli := PadR("0001", TamSX3("A1_LOJA")[1])
+    EndIf
+    If oJson:HasProperty("isExempt") .And. oJson["isExempt"] == .T.
+        cContrib := "2"
+    EndIf
+    If oJson:HasProperty("formPagamento") .And. !Empty(oJson["formPagamento"])
+        If Upper(SubStr(AllTrim(oJson["formPagamento"]), 1, 1)) == "D"
+            cFormPag := "D"
+        Else
+            cFormPag := "B"
+        EndIf
+    EndIf
+
+    // Verifica se o CNPJ ja existe na SA1 (Indice 3 = A1_FILIAL + A1_CGC)
+    DbSelectArea("SA1")
+    SA1->(DbSetOrder(3))
+    If SA1->(DbSeek(cFilSa1 + PadR(cCgc, TamSX3("A1_CGC")[1]))) .And. AllTrim(SA1->A1_CGC) == cCgc
+        If oJson:HasProperty("formPagamento") .And. !Empty(oJson["formPagamento"]) .And. SA1->(FieldPos("A1_ZZFPAG")) > 0
+            If AllTrim(SA1->A1_ZZFPAG) != cFormPag
+                RecLock("SA1", .F.)
+                SA1->A1_ZZFPAG := cFormPag
+                SA1->(MsUnlock())
+            EndIf
+        EndIf
+
+        oResponse["success"]       := .T.
+        oResponse["alreadyExists"] := .T.
+        oResponse["message"]       := "Cliente ja cadastrado na SA1"
+        oResponse["code"]          := AllTrim(SA1->A1_COD)
+        oResponse["storeId"]       := AllTrim(SA1->A1_LOJA)
+        oResponse["paymentMethod"] := IIf(SA1->(FieldPos("A1_ZZFPAG")) > 0, AllTrim(SA1->A1_ZZFPAG), cFormPag)
+        Return Nil
+    EndIf
+
+    SA1->(DbSetOrder(1))
+    cCodCli := GetSxeNum("SA1", "A1_COD")
+    While SA1->(DbSeek(cFilSa1 + cCodCli + cLojCli))
+        ConfirmSX8()
+        cCodCli := GetSxeNum("SA1", "A1_COD")
+    EndDo
+
+    aAdd(aSA1, {"A1_FILIAL",  cFilSa1,                                        Nil})
+    aAdd(aSA1, {"A1_COD",     cCodCli,                                        Nil})
+    aAdd(aSA1, {"A1_LOJA",    cLojCli,                                        Nil})
+    aAdd(aSA1, {"A1_PESSOA",  cPessoa,                                        Nil})
+    aAdd(aSA1, {"A1_NOME",    PadR(cNome, TamSX3("A1_NOME")[1]),              Nil})
+    aAdd(aSA1, {"A1_NREDUZ",  PadR(cNReduz, TamSX3("A1_NREDUZ")[1]),          Nil})
+    aAdd(aSA1, {"A1_END",     PadR(cEnd, TamSX3("A1_END")[1]),                Nil})
+    aAdd(aSA1, {"A1_BAIRRO",  PadR(cBairro, TamSX3("A1_BAIRRO")[1]),          Nil})
+    aAdd(aSA1, {"A1_TIPO",    "F",                                            Nil})
+    aAdd(aSA1, {"A1_EST",     cEst,                                           Nil})
+    aAdd(aSA1, {"A1_COD_MUN", cCodMun,                                        Nil})
+    aAdd(aSA1, {"A1_MUN",     PadR(cMun, TamSX3("A1_MUN")[1]),                Nil})
+    aAdd(aSA1, {"A1_CEP",     cCep,                                           Nil})
+    aAdd(aSA1, {"A1_CGC",     PadR(cCgc, TamSX3("A1_CGC")[1]),                Nil})
+    aAdd(aSA1, {"A1_INSCR",   PadR(cInscr, TamSX3("A1_INSCR")[1]),            Nil})
+    aAdd(aSA1, {"A1_PAIS",    "105",                                          Nil})
+    aAdd(aSA1, {"A1_CONTRIB", cContrib,                                       Nil})
+    aAdd(aSA1, {"A1_MSBLQL",  "2",                                            Nil})
+
+    If !Empty(cDdd)
+        aAdd(aSA1, {"A1_DDD", cDdd, Nil})
+    EndIf
+    If !Empty(cTel)
+        aAdd(aSA1, {"A1_TEL", cTel, Nil})
+    EndIf
+    If !Empty(cEmail)
+        aAdd(aSA1, {"A1_EMAIL", PadR(cEmail, TamSX3("A1_EMAIL")[1]), Nil})
+    EndIf
+    If SA1->(FieldPos("A1_ZZFPAG")) > 0
+        aAdd(aSA1, {"A1_ZZFPAG", cFormPag, Nil})
+    EndIf
+
+    Private lMsErroAuto    := .F.
+    Private lMsHelpAuto    := .T.
+    Private lAutoErrNoFile := .F.
+
+    cErrFile := "erro_m030_" + AllTrim(cCodCli) + "_" + StrTran(Time(), ":", "") + ".log"
+
+    MSExecAuto({|x, y| MATA030(x, y)}, aSA1, 3)
+
+    If lMsErroAuto
+        RollBackSX8()
+        oResponse["success"] := .F.
+        oResponse["message"] := "Erro no MsExecAuto da MATA030"
+        oResponse["details"] := MostraErro("/temp", cErrFile)
+        FErase("/temp/" + cErrFile)
+        Return Nil
+    EndIf
+
+    ConfirmSX8()
+
+    oResponse["success"]       := .T.
+    oResponse["alreadyExists"] := .F.
+    oResponse["message"]       := "Cliente incluido com sucesso na SA1"
+    oResponse["code"]          := AllTrim(SA1->A1_COD)
+    oResponse["storeId"]       := AllTrim(SA1->A1_LOJA)
+    oResponse["paymentMethod"] := IIf(SA1->(FieldPos("A1_ZZFPAG")) > 0, AllTrim(SA1->A1_ZZFPAG), cFormPag)
+Return Nil
 
 //=============================================================================
 // FUNCAO 1: Criar Oportunidade de Venda (FATA300 / AD1)
@@ -134,6 +333,7 @@ Static Function fCreateProp(oJson, oResponse)
     Local cTabela     := "003"
     Local cPrazo      := "10"
     Local cFrete      := "C"
+    Local cFormPag    := ""
     Local aItems      := {}
     Local aSavedItems := {}
     Local oSavedItem  := Nil
@@ -194,6 +394,9 @@ Static Function fCreateProp(oJson, oResponse)
     If oJson:HasProperty("freightType") .And. !Empty(oJson["freightType"])
         cFrete := SubStr(Upper(AllTrim(oJson["freightType"])), 1, 1)
     EndIf
+    If oJson:HasProperty("formPagamento") .And. !Empty(oJson["formPagamento"])
+        cFormPag := SubStr(Upper(AllTrim(oJson["formPagamento"])), 1, 1)
+    EndIf
     If oJson:HasProperty("items") .And. ValType(oJson["items"]) == "A"
         aItems := oJson["items"]
     EndIf
@@ -229,6 +432,13 @@ Static Function fCreateProp(oJson, oResponse)
     DbSelectArea("SA1")
     SA1->(DbSetOrder(1))
     SA1->(DbSeek(xFilial("SA1") + cCodCli + cLojCli))
+    If SA1->(Found()) .And. SA1->(FieldPos("A1_ZZFPAG")) > 0 .And. (cFormPag == "B" .Or. cFormPag == "D")
+        If AllTrim(SA1->A1_ZZFPAG) != cFormPag
+            RecLock("SA1", .F.)
+            SA1->A1_ZZFPAG := cFormPag
+            SA1->(MsUnlock())
+        EndIf
+    EndIf
 
     // 2. Carrega e ativa o modelo MVC da Proposta Comercial (FATA600)
     Private lMsErroAuto    := .F.
@@ -541,6 +751,9 @@ Static Function fCreateProp(oJson, oResponse)
         oResponse["salesmanCode"]     := AllTrim(cVend)
         oResponse["priceTable"]       := AllTrim(cTabela)
         oResponse["conditionPayment"] := AllTrim(cCondPg)
+        If SA1->(Found()) .And. SA1->(FieldPos("A1_ZZFPAG")) > 0
+            oResponse["paymentMethod"] := AllTrim(SA1->A1_ZZFPAG)
+        EndIf
         oResponse["items"]            := aSavedItems
     Else
         aErro := oModel:GetErrorMessage()

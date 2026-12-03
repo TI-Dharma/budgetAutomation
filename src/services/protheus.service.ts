@@ -28,6 +28,8 @@ export interface CreateProtheusCustomerDTO {
   state?: string;
   zipCode?: string;
   stateRegistration?: string;
+  isExempt?: boolean;
+  paymentMethod?: 'B' | 'D';
 }
 
 export interface ProtheusSalesItemDTO {
@@ -140,6 +142,7 @@ export interface CreateProtheusProposalDTO {
   priceTable?: string;
   deliveryDays?: string;
   freightType?: 'C' | 'F';
+  paymentMethod?: 'B' | 'D';
   uf?: string;
   isExempt?: boolean;
   items: ProtheusSalesItemDTO[];
@@ -323,6 +326,82 @@ export class ProtheusService {
     }
 
     const cleanEmail = String(customerData.email || '').trim();
+    const formPagamento: 'B' | 'D' = customerData.paymentMethod === 'D' ? 'D' : 'B';
+
+    const buildCustomerResult = async (data: any): Promise<ProtheusCustomer> => {
+      const code = String(
+        data?.code ?? data?.Code ?? data?.A1_COD ?? data?.items?.[0]?.code ?? ''
+      ).trim();
+      const resolvedStoreId = String(
+        data?.storeId ?? data?.StoreId ?? data?.A1_LOJA ?? data?.items?.[0]?.storeId ?? storeId
+      ).trim();
+
+      if (!code) {
+        const persisted = await this.findCustomerByCnpj(cleanCnpj);
+        if (persisted) {
+          return persisted;
+        }
+        throw new Error(
+          `Protheus não retornou o código do cliente (code/A1_COD) ao cadastrar na SA1. Resposta: ${JSON.stringify(data)}`
+        );
+      }
+
+      return {
+        code,
+        storeId: resolvedStoreId,
+        name: cleanName,
+        shortName: cleanShortName,
+        cnpj: cleanCnpj,
+        state: cleanState,
+        stateRegistration: cleanIe,
+        blocked: false,
+      };
+    };
+
+    // 1º Tenta o endpoint customizado do WSCROPP.prw (/custom_opportunity/customer), que preenche A1_ZZFPAG e A1_CONTRIB
+    const customEndpoint = '/custom_opportunity/customer';
+    const customCustomerPayload = {
+      branchId: env.PROTHEUS_DEFAULT_BRANCH || '0101',
+      storeId,
+      cnpj: cleanCnpj,
+      personType: entityType,
+      name: cleanName,
+      shortName: cleanShortName,
+      address: cleanAddress,
+      neighborhood: cleanDistrict,
+      city: cleanCity,
+      cityCode: cleanCityCode,
+      state: cleanState,
+      zipCode: cleanZip,
+      stateRegistration: cleanIe,
+      phoneArea: diallingCode,
+      phone: phoneNumber,
+      email: cleanEmail,
+      isExempt: Boolean(customerData.isExempt),
+      formPagamento,
+    };
+
+    try {
+      console.log(
+        `[ProtheusService][Cadastro Cliente WSCROPP] POST ${customEndpoint} (CNPJ: ${cleanCnpj}, UF: ${cleanState}, IE: ${cleanIe}, A1_ZZFPAG: ${formPagamento})`
+      );
+      const customRes = await this.api.post(customEndpoint, customCustomerPayload);
+      const customData = customRes.data;
+      if (customData && customData.success === false) {
+        throw new Error(
+          `Falha ao incluir cliente (SA1/MATA030): ${customData.message || ''} - ${customData.details || ''}`
+        );
+      }
+      return await buildCustomerResult(customData);
+    } catch (customErr: any) {
+      const status = customErr?.response?.status;
+      if (status !== 404 && status !== 405) {
+        this.handleProtheusError(customErr);
+      }
+      console.warn(
+        `[ProtheusService] Rota ${customEndpoint} retornou HTTP ${status} (WSCROPP.prw ainda não recompilado?). Usando fallback /api/crm/v1/customerVendor...`
+      );
+    }
 
     const payload = {
       type: 1, // 1 = Cliente (SA1) no padrão T-Talk customerVendor
@@ -382,35 +461,7 @@ export class ProtheusService {
 
     try {
       const response = await this.api.post(endpoint, payload);
-      const data = response.data;
-
-      let code = String(
-        data?.code ?? data?.Code ?? data?.A1_COD ?? data?.items?.[0]?.code ?? ''
-      ).trim();
-      let resolvedStoreId = String(
-        data?.storeId ?? data?.StoreId ?? data?.A1_LOJA ?? data?.items?.[0]?.storeId ?? storeId
-      ).trim();
-
-      if (!code) {
-        const persisted = await this.findCustomerByCnpj(cleanCnpj);
-        if (persisted) {
-          return persisted;
-        }
-        throw new Error(
-          `Protheus não retornou o código do cliente (code/A1_COD) ao cadastrar na SA1. Resposta: ${JSON.stringify(data)}`
-        );
-      }
-
-      return {
-        code,
-        storeId: resolvedStoreId,
-        name: cleanName,
-        shortName: cleanShortName,
-        cnpj: cleanCnpj,
-        state: cleanState,
-        stateRegistration: cleanIe,
-        blocked: false,
-      };
+      return await buildCustomerResult(response.data);
     } catch (error: any) {
       this.handleProtheusError(error);
     }
@@ -1066,6 +1117,7 @@ export class ProtheusService {
       priceTable,
       deliveryDays,
       freightType,
+      ...(data.paymentMethod ? { formPagamento: data.paymentMethod } : {}),
       items: sentItems.map((it) => ({
         item: it.item,
         productCode: it.productCode,

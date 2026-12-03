@@ -24,6 +24,18 @@ function normalizeFreightInput(raw: any): 'C' | 'F' | undefined {
   return undefined;
 }
 
+export function normalizePaymentMethodInput(raw: any): 'B' | 'D' | undefined {
+  const s = String(raw ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toUpperCase();
+  if (!s) return undefined;
+  if (s === 'B' || s.includes('BOLET')) return 'B';
+  if (s === 'D' || s.includes('DEPOS') || s.includes('DEPOI')) return 'D';
+  return undefined;
+}
+
 function normalizeDeliveryDaysInput(raw: any): string | undefined {
   const s = String(raw ?? '').trim();
   if (!s) return undefined;
@@ -100,6 +112,15 @@ export function parseStage1Body(body: any): Stage1OpportunityInput {
       body?.salesmanCode,
     process: src.process ?? body?.process,
     stage: src.stage ?? body?.stage,
+    paymentMethod: normalizePaymentMethodInput(
+      src.formPagamento ??
+        src.formaPagamento ??
+        src.paymentMethod ??
+        src.A1_ZZFPAG ??
+        body?.formPagamento ??
+        body?.formaPagamento ??
+        body?.paymentMethod
+    ),
     customer: {
       name: rawCustomer.name ?? rawCustomer.nome ?? src.customerName ?? body?.customerName,
       shortName: rawCustomer.shortName ?? rawCustomer.nomeFantasia,
@@ -173,6 +194,16 @@ export function parseStage2Body(body: any): Stage2ProposalInput {
     src.freightType ?? src.tipoFrete ?? body?.freightType
   );
 
+  const paymentMethod = normalizePaymentMethodInput(
+    src.formPagamento ??
+      src.formaPagamento ??
+      src.paymentMethod ??
+      src.A1_ZZFPAG ??
+      body?.formPagamento ??
+      body?.formaPagamento ??
+      body?.paymentMethod
+  );
+
   return {
     quoteId,
     dealId,
@@ -203,6 +234,7 @@ export function parseStage2Body(body: any): Stage2ProposalInput {
       src.deliveryDays ?? src.prazoEntrega ?? body?.deliveryDays ?? body?.prazoEntrega
     ),
     freightType,
+    paymentMethod,
     items,
   };
 }
