@@ -7,20 +7,96 @@ export interface TranslatedError {
 }
 
 /**
+ * Extrai e concatena os campos relevantes de erro (sem duplicação), preservando
+ * `details` e `detailedMessage` que acompanham o `message` do Protheus.
+ */
+function extractRawErrorMessage(error: any): string {
+  const data = error?.response?.data;
+  const parts: string[] = [];
+
+  const pushUnique = (val: unknown): void => {
+    const clean = String(val ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!clean) return;
+    const cleanLower = clean.toLowerCase();
+    for (let i = 0; i < parts.length; i++) {
+      const existingLower = parts[i].toLowerCase();
+      if (existingLower.includes(cleanLower)) return;
+      if (cleanLower.includes(existingLower)) {
+        parts[i] = clean;
+        return;
+      }
+    }
+    parts.push(clean);
+  };
+
+  if (data && typeof data === 'object') {
+    pushUnique(data.errorMessage);
+    pushUnique(data.message);
+
+    if (typeof data.details === 'string') {
+      pushUnique(data.details);
+    } else if (Array.isArray(data.details)) {
+      for (const d of data.details) {
+        if (typeof d === 'string') {
+          pushUnique(d);
+        } else if (d && typeof d === 'object') {
+          pushUnique(d.detailedMessage ?? d.message ?? JSON.stringify(d));
+        }
+      }
+    }
+
+    pushUnique(data.detailedMessage);
+  } else if (typeof data === 'string') {
+    pushUnique(data);
+  }
+
+  if (parts.length === 0) {
+    pushUnique(error?.message || String(error || 'Erro desconhecido na integração.'));
+  } else if (error?.message) {
+    // Se error.message traz contexto extra (ex: prefixo de produto/etapa), garante que não se perca
+    pushUnique(error.message);
+  }
+
+  return parts.join(' | ') || 'Erro desconhecido na integração.';
+}
+
+/**
  * Traduz erros técnicos do TOTVS Protheus, Bitrix24, CNPJ.ws e validações fiscais
  * em diagnósticos claros e acionáveis (usados tanto no retorno HTTP quanto na aba "Erro" do Bitrix24).
  */
 export function translateIntegrationError(error: any): TranslatedError {
-  const rawMessage = String(
-    error?.response?.data?.errorMessage ||
-      error?.response?.data?.message ||
-      error?.response?.data?.details ||
-      error?.message ||
-      error ||
-      'Erro desconhecido na integração.'
-  ).trim();
-
+  const rawMessage = extractRawErrorMessage(error);
   const status = Number(error?.response?.status) || Number(error?.httpStatus) || 500;
+
+  if (/PRODUTO_SEM_PRECO:/i.test(rawMessage)) {
+    const cleanDetails = rawMessage.replace(/^PRODUTO_SEM_PRECO:\s*/i, '').trim();
+    return {
+      errorCode: 'PROTHEUS_PRODUCT_WITHOUT_PRICE',
+      friendlyMessage: cleanDetails,
+      actionHint:
+        'Cadastre/ative o preço de venda maior que zero (DA1_PRCVEN > 0 e DA1_ATIVO = 1) na Tabela de Preço indicada no Protheus ou preencha o preço base (B1_PRV1) na SB1.',
+      technicalError: rawMessage,
+      httpStatus: 422,
+    };
+  }
+
+  if (
+    /AT600TOK/i.test(rawMessage) ||
+    /pre[cç]o de venda n[aã]o informado/i.test(rawMessage) ||
+    /pre[cç]o.*negativo/i.test(rawMessage)
+  ) {
+    return {
+      errorCode: 'PROTHEUS_PRODUCT_WITHOUT_PRICE',
+      friendlyMessage:
+        'Um ou mais produtos do orçamento estão sem preço de venda válido no TOTVS Protheus (erro AT600TOK / FATA600).',
+      actionHint:
+        'Verifique na Tabela de Preço selecionada (DA1) se todos os produtos do orçamento estão cadastrados, ativos (DA1_ATIVO = 1) e com preço maior que zero, ou preencha o preço base (B1_PRV1) na SB1.',
+      technicalError: rawMessage,
+      httpStatus: 422,
+    };
+  }
 
   if (/PROPOSTA_NAO_CRIADA/i.test(rawMessage) || /sofreu rollback/i.test(rawMessage)) {
     return {
@@ -65,6 +141,21 @@ export function translateIntegrationError(error: any): TranslatedError {
         'A Oportunidade de Venda (AD1) possui bloqueio/pendência de revisão no CRM do Protheus (AJUDA: FT300PENDF).',
       actionHint:
         'Crie uma nova Oportunidade na Etapa 1 (/webhook/bitrix/opportunity) ou verifique as propostas já sincronizadas nessa oportunidade.',
+      technicalError: rawMessage,
+      httpStatus: 422,
+    };
+  }
+
+  if (/AJUDA:OBRIGAT/i.test(rawMessage) || /campos obrigat.*n[aã]o foram preenchidos/i.test(rawMessage)) {
+    const fieldMatch = rawMessage.match(/x{4,}(?:\s*->\s*x{4,})?\s+([^\r\n|]+)/i);
+    const missingField = fieldMatch ? fieldMatch[1].trim() : '';
+    return {
+      errorCode: 'PROTHEUS_REQUIRED_FIELD_MISSING',
+      friendlyMessage: missingField
+        ? `Campo obrigatório não preenchido no TOTVS Protheus: "${missingField}".`
+        : 'Um ou mais campos obrigatórios não foram preenchidos no TOTVS Protheus (AJUDA:OBRIGAT).',
+      actionHint:
+        'Preencha o campo obrigatório indicado no cadastro do cliente/orçamento ou ajuste o mapeamento da integração.',
       technicalError: rawMessage,
       httpStatus: 422,
     };
@@ -152,6 +243,23 @@ export function translateIntegrationError(error: any): TranslatedError {
       actionHint: 'Verifique se o serviço AppServer REST do Protheus (porta 8887) está online e acessível na rede.',
       technicalError: rawMessage,
       httpStatus: 503,
+    };
+  }
+
+  if (/Form:\s*FATA600/i.test(rawMessage) && (/(?:Solucao|Msg):/i.test(rawMessage))) {
+    const errCodeMatch = rawMessage.match(/Erro:\s*([^|\r\n]+)/i);
+    const msgMatch = rawMessage.match(/Msg:\s*([^|\r\n]+)/i);
+    const solMatch = rawMessage.match(/Solucao:\s*([^|\r\n]+)/i);
+    const codePart = errCodeMatch ? errCodeMatch[1].trim() : '';
+    const msgPart = msgMatch ? msgMatch[1].trim() : '';
+    const solPart = solMatch ? solMatch[1].trim() : '';
+    const detailSummary = [msgPart, solPart].filter(Boolean).join(' ').trim();
+    return {
+      errorCode: 'PROTHEUS_FATA600_VALIDATION_ERROR',
+      friendlyMessage: `Erro na validação da Proposta Comercial (FATA600${codePart ? ` - ${codePart}` : ''}): ${detailSummary}`,
+      actionHint: 'Analise a mensagem retornada pelo Protheus (FATA600) e corrija os dados do cliente, oportunidade ou produtos.',
+      technicalError: rawMessage,
+      httpStatus: 422,
     };
   }
 

@@ -186,13 +186,9 @@ Static Function fCreateCli(oJson, oResponse)
         Return Nil
     EndIf
 
-    SA1->(DbSetOrder(1))
-    cCodCli := GetSxeNum("SA1", "A1_COD")
-    While SA1->(DbSeek(cFilSa1 + cCodCli + cLojCli))
-        ConfirmSX8()
-        cCodCli := GetSxeNum("SA1", "A1_COD")
-    EndDo
+    cCodCli := fNextCliCod(cFilSa1)
 
+    // Calcula o proximo A1_COD a partir do maior codigo numerico da SA1 + 1
     aAdd(aSA1, {"A1_FILIAL",  cFilSa1,                                        Nil})
     aAdd(aSA1, {"A1_COD",     cCodCli,                                        Nil})
     aAdd(aSA1, {"A1_LOJA",    cLojCli,                                        Nil})
@@ -267,12 +263,11 @@ Static Function fCreateCli(oJson, oResponse)
     Private lMsHelpAuto    := .T.
     Private lAutoErrNoFile := .F.
 
-    cErrFile := "erro_m030_" + AllTrim(cCodCli) + "_" + StrTran(Time(), ":", "") + ".log"
+    cErrFile := "erro_m030_" + AllTrim(cCgc) + "_" + StrTran(Time(), ":", "") + ".log"
 
     MSExecAuto({|x, y| MATA030(x, y)}, aSA1, 3)
 
     If lMsErroAuto
-        RollBackSX8()
         oResponse["success"] := .F.
         oResponse["message"] := "Erro no MsExecAuto da MATA030"
         oResponse["details"] := MostraErro("/temp", cErrFile)
@@ -280,16 +275,81 @@ Static Function fCreateCli(oJson, oResponse)
         Return Nil
     EndIf
 
-    ConfirmSX8()
+    // Reposiciona a SA1 pelo CNPJ/CPF (Indice 3 = A1_FILIAL + A1_CGC) para capturar o A1_COD real gerado
+    DbSelectArea("SA1")
+    SA1->(DbSetOrder(3))
+    SA1->(DbSeek(cFilSa1 + PadR(cCgc, TamSX3("A1_CGC")[1])))
 
     oResponse["success"]       := .T.
     oResponse["alreadyExists"] := .F.
     oResponse["message"]       := "Cliente incluido com sucesso na SA1"
-    oResponse["code"]          := AllTrim(SA1->A1_COD)
+    oResponse["code"]          := IIf(SA1->(Found()), AllTrim(SA1->A1_COD), AllTrim(cCodCli))
     oResponse["storeId"]       := AllTrim(SA1->A1_LOJA)
     oResponse["nature"]        := AllTrim(cNaturez)
     oResponse["paymentMethod"] := IIf(SA1->(FieldPos("A1_ZZFPAG")) > 0, AllTrim(SA1->A1_ZZFPAG), cFormPag)
 Return Nil
+
+//=============================================================================
+// HELPER: Proximo codigo de cliente (maior A1_COD numerico da SA1 + 1)
+//=============================================================================
+Static Function fNextCliCod(cFilSa1)
+    Local aArea    := GetArea()
+    Local aAreaSA1 := SA1->(GetArea())
+    Local cAlias   := ""
+    Local cQuery   := ""
+    Local cCodRaw  := ""
+    Local cNextCod := ""
+    Local cChar    := ""
+    Local nTamCod  := TamSX3("A1_COD")[1]
+    Local nMaxNum  := 0
+    Local nValNum  := 0
+    Local nI       := 0
+    Local lOnlyNum := .T.
+
+    cQuery := "SELECT A1_COD FROM " + RetSqlName("SA1")
+    cQuery += " WHERE A1_FILIAL = '" + StrTran(cFilSa1, "'", "''") + "'"
+    cQuery += " AND D_E_L_E_T_ = ' '"
+
+    cAlias := MPSysOpenQuery(cQuery)
+
+    While !(cAlias)->(Eof())
+        cCodRaw := AllTrim((cAlias)->A1_COD)
+
+        If !Empty(cCodRaw)
+            lOnlyNum := .T.
+            For nI := 1 To Len(cCodRaw)
+                cChar := SubStr(cCodRaw, nI, 1)
+                If !(cChar $ "0123456789")
+                    lOnlyNum := .F.
+                    Exit
+                EndIf
+            Next nI
+
+            If lOnlyNum
+                nValNum := Val(cCodRaw)
+                If nValNum > nMaxNum
+                    nMaxNum := nValNum
+                EndIf
+            EndIf
+        EndIf
+
+        (cAlias)->(DbSkip())
+    EndDo
+
+    (cAlias)->(DbCloseArea())
+
+    cNextCod := StrZero(nMaxNum + 1, nTamCod)
+
+    DbSelectArea("SA1")
+    SA1->(DbSetOrder(1))
+    While SA1->(DbSeek(cFilSa1 + cNextCod))
+        nMaxNum++
+        cNextCod := StrZero(nMaxNum + 1, nTamCod)
+    EndDo
+
+    RestArea(aAreaSA1)
+    RestArea(aArea)
+Return cNextCod
 
 //=============================================================================
 // FUNCAO 1: Criar Oportunidade de Venda (FATA300 / AD1)

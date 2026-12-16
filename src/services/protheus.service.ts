@@ -712,11 +712,12 @@ export class ProtheusService {
     coveredAll: boolean;
     matchingTables: string[];
     pricesByProduct: Record<string, number>;
+    da1QueryFailed?: boolean;
   }> {
     const cleanCodes = [...new Set(productCodes.map((c) => String(c || '').trim()).filter(Boolean))];
     const fallback = preferredTables[0] || env.PROTHEUS_DEFAULT_PRICE_TABLE || '003';
     if (cleanCodes.length === 0) {
-      return { tableId: fallback, coveredAll: false, matchingTables: [], pricesByProduct: {} };
+      return { tableId: fallback, coveredAll: false, matchingTables: [], pricesByProduct: {}, da1QueryFailed: false };
     }
 
     const inList = cleanCodes.map((c) => `'${c.replace(/'/g, "''")}'`).join(',');
@@ -796,23 +797,26 @@ export class ProtheusService {
         coveredAll,
         matchingTables: fullCoverageTables,
         pricesByProduct,
+        da1QueryFailed: false,
       };
     } catch (err: any) {
       console.warn(`[ProtheusService] Aviso ao consultar DA1/DA0 (${err.message}). Usando tabela ${fallback}.`);
-      return { tableId: fallback, coveredAll: false, matchingTables: [], pricesByProduct: {} };
+      return { tableId: fallback, coveredAll: false, matchingTables: [], pricesByProduct: {}, da1QueryFailed: true };
     }
   }
 
   /**
    * 3C. Consultar os preços de uma lista de produtos em uma tabela específica da DA1
    */
-  public async getProductPricesInTable(
+  public async getProductPricesInTableChecked(
     productCodes: string[],
     priceTable: string
-  ): Promise<Record<string, number>> {
+  ): Promise<{ pricesByProduct: Record<string, number>; da1QueryFailed: boolean }> {
     const cleanCodes = [...new Set(productCodes.map((c) => String(c || '').trim()).filter(Boolean))];
     const table = String(priceTable || '').trim();
-    if (cleanCodes.length === 0 || !table) return {};
+    if (cleanCodes.length === 0 || !table) {
+      return { pricesByProduct: {}, da1QueryFailed: false };
+    }
 
     const inList = cleanCodes.map((c) => `'${c.replace(/'/g, "''")}'`).join(',');
     const where = `DA1_CODTAB = '${table.replace(/'/g, "''")}' AND DA1_CODPRO IN (${inList}) AND DA1_ATIVO = '1'`;
@@ -820,16 +824,25 @@ export class ProtheusService {
 
     try {
       const response = await this.api.get(endpoint);
-      const result: Record<string, number> = {};
+      const pricesByProduct: Record<string, number> = {};
       for (const row of response.data?.items || []) {
         const prod = String(row.da1_codpro ?? row.DA1_CODPRO ?? '').trim();
         const prc = Number(row.da1_prcven ?? row.DA1_PRCVEN ?? 0);
-        if (prod && prc > 0) result[prod] = prc;
+        if (prod && prc > 0) pricesByProduct[prod] = prc;
       }
-      return result;
-    } catch {
-      return {};
+      return { pricesByProduct, da1QueryFailed: false };
+    } catch (err: any) {
+      console.warn(`[ProtheusService] Aviso ao consultar preços DA1 na tabela ${table}: ${err?.message || err}`);
+      return { pricesByProduct: {}, da1QueryFailed: true };
     }
+  }
+
+  public async getProductPricesInTable(
+    productCodes: string[],
+    priceTable: string
+  ): Promise<Record<string, number>> {
+    const { pricesByProduct } = await this.getProductPricesInTableChecked(productCodes, priceTable);
+    return pricesByProduct;
   }
 
   /**

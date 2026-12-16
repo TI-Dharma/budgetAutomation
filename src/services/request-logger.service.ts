@@ -204,7 +204,8 @@ export function saveLogEntry(entry: RequestLogEntry): void {
     }
     fs.writeFileSync(LOG_FILE_PATH, JSON.stringify(currentLogs, null, 2), 'utf-8');
   } catch (err) {
-    // Evita quebrar a requisição caso haja falha de I/O no disco
+    // Evita quebrar a requisição caso haja falha de I/O no disco, mas registra aviso no console
+    console.warn('[RequestLogger] Aviso ao gravar log em disco:', (err as any)?.message || err);
   }
 }
 

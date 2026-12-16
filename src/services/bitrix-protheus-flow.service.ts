@@ -561,22 +561,26 @@ export class BitrixProtheusFlowService {
       coveredAll: boolean;
       matchingTables: string[];
       pricesByProduct: Record<string, number>;
+      da1QueryFailed?: boolean;
     };
 
     if (input.priceTable) {
       const explicitTable = String(input.priceTable).trim();
+      const checked = await protheusService.getProductPricesInTableChecked(productCodes, explicitTable);
       tableResolution = {
         tableId: explicitTable,
         coveredAll: true,
         matchingTables: [explicitTable],
-        pricesByProduct: await protheusService.getProductPricesInTable(productCodes, explicitTable),
+        pricesByProduct: checked.pricesByProduct,
+        da1QueryFailed: checked.da1QueryFailed,
       };
     } else if (exemptTableInfo) {
       const uniqueCodes = [...new Set(productCodes.map((c) => String(c || '').trim()).filter(Boolean))];
-      const pricesByProduct = await protheusService.getProductPricesInTable(
+      const checked = await protheusService.getProductPricesInTableChecked(
         uniqueCodes,
         exemptTableInfo.tableId
       );
+      const pricesByProduct = checked.pricesByProduct;
       const coveredAll = uniqueCodes.every((c) => Number(pricesByProduct[c] ?? 0) > 0);
       console.log(
         `[Stage2Proposal] Cliente Isento / Não Contribuinte (${uf}) ➔ Tabela obrigatória DA0="${exemptTableInfo.tableId}" (Alíquota ${exemptTableInfo.icmsRate}%)`
@@ -586,6 +590,7 @@ export class BitrixProtheusFlowService {
         coveredAll,
         matchingTables: [exemptTableInfo.tableId],
         pricesByProduct,
+        da1QueryFailed: checked.da1QueryFailed,
       };
     } else {
       tableResolution = await protheusService.resolvePriceTableForProducts(
@@ -671,6 +676,8 @@ export class BitrixProtheusFlowService {
             icmsRate: simTax.icmsRate,
             icmsFormatted: `${simTax.icmsRate}%`,
             unitPricePreview: previewPrice,
+            sb1BasePrice: Number(sb1?.basePrice ?? 0),
+            hasValidPrice: previewPrice > 0 || Number(sb1?.basePrice ?? 0) > 0,
             stUnitValuePreview: simTax.stUnitValue,
             stUnitFormatted: simTax.stUnitValue.toFixed(2).replace('.', ','),
             totalValuePreview: Number((previewPrice * it.quantity).toFixed(2)),
@@ -682,6 +689,26 @@ export class BitrixProtheusFlowService {
           };
         }),
       };
+    }
+
+    // Pré-validação de preço por produto: aponta exatamente quais códigos estão zerados antes do FATA600 (AT600TOK)
+    if (!tableResolution.da1QueryFailed) {
+      const seenMissing = new Set<string>();
+      const missingPriceLabels: string[] = [];
+      for (const it of itemsWithFiscal) {
+        if (seenMissing.has(it.productCode)) continue;
+        const da1Price = Number(tableResolution.pricesByProduct[it.productCode] ?? 0);
+        const sb1Price = Number(sb1Map.get(it.productCode)?.basePrice ?? 0);
+        if (da1Price <= 0 && sb1Price <= 0) {
+          seenMissing.add(it.productCode);
+          missingPriceLabels.push(`${it.productCode} (${it.description})`);
+        }
+      }
+      if (missingPriceLabels.length > 0) {
+        throw new Error(
+          `PRODUTO_SEM_PRECO: Os seguintes produtos estão sem preço de venda cadastrado na Tabela ${tableResolution.tableId} (DA1) e sem preço base (B1_PRV1) na SB1: ${missingPriceLabels.join('; ')}.`
+        );
+      }
     }
 
     // 8. Cria a Proposta Comercial no Protheus (ADY/ADZ via FATA600) SEM enviar unitPrice
